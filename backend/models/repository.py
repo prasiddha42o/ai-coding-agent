@@ -1,12 +1,14 @@
 """Repository model — an imported codebase owned by a user."""
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from backend.core.config import resolve_project_path
 from backend.database.session import Base
 from backend.models.enums import RepositorySourceType, RepositoryStatus
 from backend.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin, enum_column
@@ -30,6 +32,9 @@ class Repository(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     default_branch: Mapped[str] = mapped_column(String(255), default="main")
+    # Stored as configured (relative to the project root by default) so the
+    # same row works whether the backend runs locally or in Docker — use
+    # `workspace_path` for filesystem access, never this raw string.
     local_path: Mapped[str] = mapped_column(String(1024), nullable=False)
 
     status: Mapped[RepositoryStatus] = mapped_column(
@@ -53,3 +58,7 @@ class Repository(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     knowledge_graph_nodes: Mapped[list["KnowledgeGraphNode"]] = relationship(
         back_populates="repository", cascade="all, delete-orphan"
     )
+
+    @property
+    def workspace_path(self) -> Path:
+        return resolve_project_path(self.local_path)

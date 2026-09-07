@@ -1,12 +1,32 @@
 """Application configuration, sourced from environment variables / .env."""
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Anchored to this file rather than the process's working directory: the
+# docs run uvicorn/pytest from the repo root but Alembic from backend/, and
+# both need to see the same backend/.env and the same workspace directory.
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = BACKEND_DIR.parent
+
+_INSECURE_DEFAULT_JWT_SECRET = "change-me-in-production"
+
+
+def resolve_project_path(value: str | Path) -> Path:
+    """Absolute paths pass through; relative ones (e.g. the default
+    "backend/workspaces", and every Repository.local_path stored with it)
+    resolve against the project root instead of the current directory."""
+    path = Path(value)
+    return path if path.is_absolute() else PROJECT_ROOT / path
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=BACKEND_DIR / ".env", env_file_encoding="utf-8", extra="ignore"
+    )
 
     environment: Literal["development", "test", "production"] = "development"
     debug: bool = True
@@ -18,8 +38,24 @@ class Settings(BaseSettings):
     # Database
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/ai_coding_agent"
 
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg3_driver(cls, value: str) -> str:
+        """Every hosted Postgres provider (Neon, Supabase, Render, Railway,
+        ...) hands you a bare `postgresql://` or `postgres://` connection
+        string. SQLAlchemy takes that to mean the legacy psycopg2 driver,
+        which this project doesn't install — it uses psycopg3. Rewriting
+        the scheme here means pasting a provider's connection string
+        straight into .env just works, instead of failing at engine-creation
+        time with a ModuleNotFoundError that gives no hint why.
+        """
+        for bare_scheme in ("postgresql://", "postgres://"):
+            if value.startswith(bare_scheme):
+                return "postgresql+psycopg://" + value[len(bare_scheme):]
+        return value
+
     # Auth
-    jwt_secret_key: str = "change-me-in-production"
+    jwt_secret_key: str = _INSECURE_DEFAULT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 14
@@ -37,6 +73,13 @@ class Settings(BaseSettings):
 
     # Background execution
     command_timeout_seconds: int = 120
+
+    @model_validator(mode="after")
+    def _require_real_jwt_secret_in_production(self) -> "Settings":
+        # Anyone who knows the default can mint valid tokens for any user.
+        if self.environment == "production" and self.jwt_secret_key == _INSECURE_DEFAULT_JWT_SECRET:
+            raise ValueError("JWT_SECRET_KEY must be set to a real secret when ENVIRONMENT=production")
+        return self
 
 
 @lru_cache

@@ -1,6 +1,5 @@
 """File tree and file-content endpoints for the workspace UI."""
 import uuid
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -26,7 +25,7 @@ def get_file_tree(
     db: Session = Depends(get_db),
 ) -> FileTreeNode:
     repository = repository_service.get_owned_repository(db, repository_id, current_user.id)
-    return build_file_tree(Path(repository.local_path))
+    return build_file_tree(repository.workspace_path)
 
 
 @router.get("/content", response_model=FileContent)
@@ -37,7 +36,7 @@ def get_file_content(
     db: Session = Depends(get_db),
 ) -> FileContent:
     repository = repository_service.get_owned_repository(db, repository_id, current_user.id)
-    repo_root = Path(repository.local_path).resolve()
+    repo_root = repository.workspace_path.resolve()
     target = (repo_root / path).resolve()
 
     if not target.is_relative_to(repo_root):

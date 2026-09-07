@@ -6,7 +6,6 @@ the tests pass" isn't a judgment call to hand to a model; it's the actual
 output of actual tooling. This only produces a meaningful signal once a
 plan's changes have been applied to disk (see services/change_service.py).
 """
-from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -17,7 +16,7 @@ from backend.tools.test_runner import detect_runner, run_tests
 
 def run_session_tests(db: Session, session: CodingSession) -> TestRun:
     repository = session.repository
-    repo_root = Path(repository.local_path)
+    repo_root = repository.workspace_path
 
     runner = detect_runner(repo_root, repository.metadata_json)
     result = run_tests(repo_root, runner)

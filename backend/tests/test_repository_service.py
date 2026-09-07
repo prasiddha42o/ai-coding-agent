@@ -89,11 +89,10 @@ def test_get_owned_repository_raises_not_found_for_unknown_id(db_session, test_u
 
 
 def test_delete_repository_removes_local_path(db_session, test_user):
-    from pathlib import Path
 
     upload = _make_zip_upload({"main.py": "print('hi')\n"})
     repository = repository_service.import_from_zip(db_session, test_user, upload, name="to-delete")
-    local_path = Path(repository.local_path)
+    local_path = repository.workspace_path
     assert local_path.exists()
 
     repository_service.delete_repository(db_session, repository)

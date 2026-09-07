@@ -40,7 +40,7 @@ def apply_changes(db: Session, plan: Plan) -> list[Change]:
     if not proposed:
         raise ValidationAppError("No proposed changes to apply for this plan")
 
-    repo_root = Path(plan.session.repository.local_path)
+    repo_root = plan.session.repository.workspace_path
 
     for change in proposed:
         target = _resolve_safe_path(repo_root, change.file_path)

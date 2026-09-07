@@ -6,7 +6,6 @@ graph is what lets the Planning Agent answer "what else might this change
 touch?" without re-reading the whole repository on every request.
 """
 import uuid
-from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -22,7 +21,7 @@ _JS_PARSER_LANGUAGES = {"javascript", "typescript", "tsx"}
 
 def build_knowledge_graph(db: Session, repository: Repository) -> tuple[int, int]:
     """(Re)builds the full graph for a repository. Returns (node_count, edge_count)."""
-    repo_root = Path(repository.local_path)
+    repo_root = repository.workspace_path
     files = list_files(repo_root)
     relative_paths = {f.relative_to(repo_root).as_posix() for f in files}
 

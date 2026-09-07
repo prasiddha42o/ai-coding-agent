@@ -8,7 +8,6 @@ behavior lives and can be audited.
 """
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 
 import git
 from sqlalchemy.orm import Session
@@ -40,7 +39,7 @@ def create_commit(db: Session, plan: Plan) -> Commit:
 
     session = plan.session
     repository = session.repository
-    repo_root = Path(repository.local_path)
+    repo_root = repository.workspace_path
 
     prompt = render(
         COMMIT_PROMPT_TEMPLATE,

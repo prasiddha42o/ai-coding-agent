@@ -68,7 +68,7 @@ def generate_changes(db: Session, plan: Plan) -> list[Change]:
         )
 
     repository = plan.session.repository
-    repo_root = Path(repository.local_path)
+    repo_root = repository.workspace_path
 
     plan.status = PlanStatus.EXECUTING
     db.commit()

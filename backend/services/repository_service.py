@@ -10,7 +10,7 @@ import git
 from fastapi import UploadFile
 from sqlalchemy.orm import Session
 
-from backend.core.config import get_settings
+from backend.core.config import get_settings, resolve_project_path
 from backend.core.exceptions import ForbiddenError, NotFoundError, ValidationAppError
 from backend.models.enums import RepositorySourceType, RepositoryStatus
 from backend.models.repository import Repository
@@ -63,7 +63,7 @@ def _run_metadata_extraction(db: Session, repository: Repository) -> Repository:
     db.commit()
 
     try:
-        metadata = extract_metadata(Path(repository.local_path))
+        metadata = extract_metadata(repository.workspace_path)
         build_knowledge_graph(db, repository)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Indexing failed for repository %s", repository.id)
@@ -104,7 +104,7 @@ def import_from_github(
         clone_kwargs = {"depth": 1}
         if branch:
             clone_kwargs["branch"] = branch
-        git.Repo.clone_from(source_url, str(local_path), **clone_kwargs)
+        git.Repo.clone_from(source_url, str(repository.workspace_path), **clone_kwargs)
     except Exception as exc:  # noqa: BLE001 — surfaced as repository.error_message, not a 500
         logger.exception("GitHub clone failed for %s", source_url)
         repository.status = RepositoryStatus.ERROR
@@ -134,7 +134,7 @@ def import_from_zip(db: Session, owner: User, upload_file: UploadFile, name: str
     )
     db.commit()
 
-    tmp_zip_path = Path(settings.uploads_dir) / f"{repository_id}.zip"
+    tmp_zip_path = resolve_project_path(settings.uploads_dir) / f"{repository_id}.zip"
     tmp_zip_path.parent.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -148,14 +148,14 @@ def import_from_zip(db: Session, owner: User, upload_file: UploadFile, name: str
                     )
                 out.write(chunk)
 
-        safe_extract_zip(tmp_zip_path, local_path, max_bytes)
-        flatten_single_root(local_path)
+        safe_extract_zip(tmp_zip_path, repository.workspace_path, max_bytes)
+        flatten_single_root(repository.workspace_path)
         # Git-init now, before any agent ever writes to this working
         # directory — see tools/git_ops.py for why the ordering matters.
-        ensure_git_repo(local_path)
+        ensure_git_repo(repository.workspace_path)
     except Exception as exc:  # noqa: BLE001
         logger.exception("ZIP import failed for repository %s", repository_id)
-        shutil.rmtree(local_path, ignore_errors=True)
+        shutil.rmtree(repository.workspace_path, ignore_errors=True)
         repository.status = RepositoryStatus.ERROR
         repository.error_message = str(exc)
         db.commit()
@@ -171,7 +171,7 @@ def refresh_repository(db: Session, repository: Repository) -> Repository:
         raise ValidationAppError("Only GitHub-sourced repositories can be refreshed")
 
     try:
-        repo = git.Repo(repository.local_path)
+        repo = git.Repo(repository.workspace_path)
         repo.remotes.origin.pull()
     except Exception as exc:  # noqa: BLE001
         logger.exception("Refresh failed for repository %s", repository.id)
@@ -185,6 +185,6 @@ def refresh_repository(db: Session, repository: Repository) -> Repository:
 
 
 def delete_repository(db: Session, repository: Repository) -> None:
-    shutil.rmtree(repository.local_path, ignore_errors=True)
+    shutil.rmtree(repository.workspace_path, ignore_errors=True)
     repository_repository.delete(db, repository)
     db.commit()
