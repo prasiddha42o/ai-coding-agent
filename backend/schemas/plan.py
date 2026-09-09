@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.models.enums import ComplexityLevel, PlanStatus
 
@@ -10,7 +10,15 @@ from backend.models.enums import ComplexityLevel, PlanStatus
 class PlanRequest(BaseModel):
     """A natural-language task submitted against a repository session."""
 
-    prompt: str
+    prompt: str = Field(min_length=1, max_length=10_000)
+
+    @field_validator("prompt")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("prompt must not be blank")
+        return value
 
 
 class PlanStep(BaseModel):

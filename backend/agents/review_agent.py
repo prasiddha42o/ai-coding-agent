@@ -9,6 +9,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
+from backend.agents.llm_output import clean_path, clean_review_notes
 from backend.core.exceptions import AgentExecutionError, ValidationAppError
 from backend.models.change import Change
 from backend.models.plan import Plan
@@ -49,16 +50,20 @@ def review_changes(db: Session, plan: Plan) -> str:
         logger.exception("Review agent failed for plan %s", plan.id)
         raise AgentExecutionError(f"Review failed: {exc}") from exc
 
-    notes_by_file: dict[str, list[dict]] = {
-        review.get("file_path"): review.get("notes", [])
-        for review in result.get("file_reviews", [])
-    }
+    notes_by_file: dict[str, list[dict]] = {}
+    for review in result.get("file_reviews") or []:
+        if not isinstance(review, dict):
+            continue
+        path = clean_path(review.get("file_path"))
+        if path:
+            notes_by_file.setdefault(path, []).extend(clean_review_notes(review.get("notes")))
 
     for change in changes:
         change.review_notes = notes_by_file.get(change.file_path, [])
 
     db.commit()
-    return result.get("overall_summary", "")
+    summary = result.get("overall_summary")
+    return summary.strip() if isinstance(summary, str) else ""
 
 
 def _build_changes_block(changes: list[Change]) -> str:

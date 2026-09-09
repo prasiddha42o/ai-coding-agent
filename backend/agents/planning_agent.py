@@ -10,6 +10,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
+from backend.agents.llm_output import clean_plan_steps
 from backend.core.exceptions import AgentExecutionError
 from backend.models.enums import ComplexityLevel, PlanStatus
 from backend.models.plan import Plan
@@ -52,8 +53,8 @@ def create_plan(db: Session, session: CodingSession, user_prompt: str) -> Plan:
         logger.exception("Planning agent failed for session %s", session.id)
         raise AgentExecutionError(f"Planning failed: {exc}") from exc
 
-    steps = result.get("steps") or []
-    affected_files = sorted({path for step in steps for path in step.get("affected_files", [])})
+    steps = clean_plan_steps(result.get("steps"))
+    affected_files = sorted({path for step in steps for path in step["affected_files"]})
 
     try:
         complexity = ComplexityLevel(result.get("complexity", "moderate"))
@@ -63,7 +64,7 @@ def create_plan(db: Session, session: CodingSession, user_prompt: str) -> Plan:
     plan = Plan(
         session_id=session.id,
         user_prompt=user_prompt,
-        summary=result.get("summary"),
+        summary=(result.get("summary") or "").strip() or None,
         status=PlanStatus.PENDING_APPROVAL,
         complexity=complexity,
         steps=steps,

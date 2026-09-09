@@ -14,6 +14,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from backend.agents.llm_output import clean_path
 from backend.core.exceptions import AgentExecutionError, ValidationAppError
 from backend.models.change import Change
 from backend.models.enums import ChangeStatus, ChangeType, PlanStatus
@@ -102,7 +103,9 @@ def generate_changes(db: Session, plan: Plan) -> list[Change]:
             prompt=prompt,
             schema=CODE_GENERATION_SCHEMA,
             schema_name="code_changes",
-            max_tokens=8192,
+            # Full-file rewrites are long; 16k stays under the SDK's
+            # non-streaming timeout limit.
+            max_tokens=16000,
         )
     except Exception as exc:  # noqa: BLE001
         logger.exception("Code generation failed for plan %s", plan.id)
@@ -110,19 +113,27 @@ def generate_changes(db: Session, plan: Plan) -> list[Change]:
         db.commit()
         raise AgentExecutionError(f"Code generation failed: {exc}") from exc
 
-    changes: list[Change] = []
-    for raw_change in result.get("changes", []):
-        file_path = (raw_change.get("file_path") or "").strip().lstrip("/")
-        if not file_path:
+    # One Change per file: if the model lists a path twice, the later entry
+    # wins, rather than two rows whose apply order decides the outcome.
+    raw_by_path: dict[str, dict] = {}
+    for raw_change in result.get("changes") or []:
+        if not isinstance(raw_change, dict):
             continue
+        file_path = clean_path(raw_change.get("file_path"))
+        if file_path:
+            raw_by_path[file_path] = raw_change
 
+    changes: list[Change] = []
+    for file_path, raw_change in raw_by_path.items():
         target = _resolve_safe_path(repo_root, file_path)
         if target is None:
             logger.warning("Skipping unsafe path from code generation: %s", file_path)
             continue
 
         existed = target.is_file()
-        new_content = raw_change.get("content", "")
+        new_content = raw_change.get("content")
+        if not isinstance(new_content, str):
+            new_content = ""
         llm_change_type = raw_change.get("change_type")
 
         if llm_change_type == "delete":
@@ -144,7 +155,7 @@ def generate_changes(db: Session, plan: Plan) -> list[Change]:
             original_content=original_content,
             new_content=new_content,
             diff=diff,
-            explanation=raw_change.get("explanation"),
+            explanation=_clean_explanation(raw_change.get("explanation")),
         )
         db.add(change)
         changes.append(change)
@@ -153,6 +164,10 @@ def generate_changes(db: Session, plan: Plan) -> list[Change]:
     for change in changes:
         db.refresh(change)
     return changes
+
+
+def _clean_explanation(value: object) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
 
 
 def _compute_diff(file_path: str, original: str | None, new: str | None) -> str:

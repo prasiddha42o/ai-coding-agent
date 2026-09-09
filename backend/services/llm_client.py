@@ -10,19 +10,16 @@ import logging
 from typing import Any
 
 import anthropic
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from backend.core.config import get_settings
 from backend.core.exceptions import AgentExecutionError
 
 logger = logging.getLogger(__name__)
 
-_RETRYABLE_ANTHROPIC_ERRORS = (
-    anthropic.APIConnectionError,
-    anthropic.APITimeoutError,
-    anthropic.RateLimitError,
-    anthropic.InternalServerError,
-)
+# The SDK itself retries connection errors, 408/409/429 and 5xx with
+# exponential backoff (honouring retry-after); only what's left after that
+# reaches us. A second retry layer on top would just multiply the wait.
+_MAX_RETRIES = 3
 
 
 class LLMClient(abc.ABC):
@@ -49,20 +46,30 @@ class LLMClient(abc.ABC):
 
 class AnthropicClient(LLMClient):
     def __init__(self, api_key: str, model: str):
-        self._client = anthropic.Anthropic(api_key=api_key)
+        self._client = anthropic.Anthropic(api_key=api_key, max_retries=_MAX_RETRIES)
         self._model = model
 
-    @retry(
-        reraise=True,
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=1, max=10),
-        retry=retry_if_exception_type(_RETRYABLE_ANTHROPIC_ERRORS),
-    )
     def _create(self, **kwargs: Any) -> anthropic.types.Message:
         try:
-            return self._client.messages.create(**kwargs)
+            response = self._client.messages.create(**kwargs)
+        except anthropic.RateLimitError as exc:
+            raise AgentExecutionError("LLM rate limit exceeded — try again shortly") from exc
         except anthropic.APIStatusError as exc:
-            raise AgentExecutionError(f"LLM request failed: {exc}") from exc
+            raise AgentExecutionError(f"LLM request failed ({exc.status_code}): {exc.message}") from exc
+        except anthropic.APIConnectionError as exc:
+            raise AgentExecutionError("Could not reach the LLM provider") from exc
+
+        # A response cut off at max_tokens still parses — as a partial tool
+        # input. For code generation that means truncated file contents that
+        # would overwrite the real file, so it must be an error, not data.
+        if response.stop_reason == "max_tokens":
+            raise AgentExecutionError(
+                f"LLM output was truncated at max_tokens={kwargs.get('max_tokens')}; "
+                "try a smaller request"
+            )
+        if response.stop_reason == "refusal":
+            raise AgentExecutionError("The model declined this request")
+        return response
 
     def complete(self, system: str, prompt: str, max_tokens: int = 4096) -> str:
         response = self._create(
