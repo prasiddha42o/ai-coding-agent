@@ -95,6 +95,17 @@ def apply_plan_changes(
     return change_service.apply_changes(db, plan)
 
 
+@router.post("/{plan_id}/discard", response_model=PlanRead)
+def discard_plan_changes(
+    plan_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Restores every file this plan applied and closes it as rejected."""
+    plan = plan_service.get_owned_plan(db, plan_id, current_user.id)
+    return change_service.discard_changes(db, plan)
+
+
 @router.post("/{plan_id}/commit", response_model=CommitRead, status_code=status.HTTP_201_CREATED)
 def commit_plan_changes(
     plan_id: uuid.UUID,

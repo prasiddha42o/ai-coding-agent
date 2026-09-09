@@ -15,7 +15,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from backend.agents.llm_output import clean_path
-from backend.core.exceptions import AgentExecutionError, ValidationAppError
+from backend.core.exceptions import AgentExecutionError
 from backend.models.change import Change
 from backend.models.enums import ChangeStatus, ChangeType, PlanStatus
 from backend.models.plan import Plan
@@ -25,6 +25,7 @@ from backend.prompts.code_generation import (
     CODE_GENERATION_SCHEMA,
     CODE_GENERATION_SYSTEM_PROMPT,
 )
+from backend.services import plan_service
 from backend.services.context_builder import build_repository_summary
 from backend.services.llm_client import get_llm_client
 
@@ -63,16 +64,26 @@ def _resolve_safe_path(repo_root: Path, file_path: str) -> Path | None:
 
 
 def generate_changes(db: Session, plan: Plan) -> list[Change]:
-    if plan.status != PlanStatus.APPROVED:
-        raise ValidationAppError(
-            f"Plan must be approved before generating code (is {plan.status.value})"
-        )
+    """Moves the plan APPROVED -> EXECUTING (atomically, so it can only run
+    once) and generates its changes. Any failure, including the model
+    proposing no changes at all, leaves the plan FAILED rather than stuck
+    in EXECUTING with nothing to apply."""
+    plan_service.transition(db, plan, PlanStatus.APPROVED, PlanStatus.EXECUTING)
+    try:
+        changes = _generate(db, plan)
+    except Exception:
+        logger.exception("Code generation failed for plan %s", plan.id)
+        plan_service.mark_failed(db, plan)
+        raise
+    if not changes:
+        plan_service.mark_failed(db, plan)
+        raise AgentExecutionError("The model proposed no file changes for this plan")
+    return changes
 
+
+def _generate(db: Session, plan: Plan) -> list[Change]:
     repository = plan.session.repository
     repo_root = repository.workspace_path
-
-    plan.status = PlanStatus.EXECUTING
-    db.commit()
 
     repository_context = build_repository_summary(db, repository)
     existing_files = _read_files_for_prompt(repo_root, plan.affected_files)
@@ -107,10 +118,9 @@ def generate_changes(db: Session, plan: Plan) -> list[Change]:
             # non-streaming timeout limit.
             max_tokens=16000,
         )
+    except AgentExecutionError:
+        raise
     except Exception as exc:  # noqa: BLE001
-        logger.exception("Code generation failed for plan %s", plan.id)
-        plan.status = PlanStatus.FAILED
-        db.commit()
         raise AgentExecutionError(f"Code generation failed: {exc}") from exc
 
     # One Change per file: if the model lists a path twice, the later entry
@@ -131,6 +141,17 @@ def generate_changes(db: Session, plan: Plan) -> list[Change]:
             continue
 
         existed = target.is_file()
+        original_content: str | None = None
+        if existed:
+            # Decoded from bytes (no newline translation, so CRLF files stay
+            # CRLF), and strictly: a file that isn't valid UTF-8 can't be
+            # round-tripped through the database, so restoring it on discard
+            # would corrupt it.
+            try:
+                original_content = target.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                logger.warning("Skipping non-UTF-8 or unreadable file from code generation: %s", file_path)
+                continue
         new_content = raw_change.get("content")
         if not isinstance(new_content, str):
             new_content = ""
@@ -144,7 +165,6 @@ def generate_changes(db: Session, plan: Plan) -> list[Change]:
         else:
             change_type = ChangeType.MODIFY if existed else ChangeType.CREATE
 
-        original_content = target.read_text(encoding="utf-8", errors="ignore") if existed else None
         diff = _compute_diff(file_path, original_content, new_content)
 
         change = Change(
