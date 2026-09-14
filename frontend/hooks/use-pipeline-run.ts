@@ -4,6 +4,11 @@ import { useCallback, useRef, useState } from "react";
 import { apiStream, ApiError } from "@/services/api-client";
 import type { PipelineEvent } from "@/types/api";
 
+/**
+ * Streams the two pipeline phases into one event timeline: `generate`
+ * (code generation + review, ending in `awaiting_review`) starts a fresh
+ * timeline; `execute` (apply + test + commit) continues it.
+ */
 export function usePipelineRun() {
   const [events, setEvents] = useState<PipelineEvent[]>([]);
   const [isRunning, setIsRunning] = useState(false);
@@ -13,14 +18,14 @@ export function usePipelineRun() {
   // we're using here, so we filter by run identity instead).
   const runIdRef = useRef(0);
 
-  const run = useCallback(async (planId: string) => {
+  const stream = useCallback(async (path: string, freshTimeline: boolean) => {
     const runId = ++runIdRef.current;
-    setEvents([]);
+    if (freshTimeline) setEvents([]);
     setError(null);
     setIsRunning(true);
 
     try {
-      await apiStream(`/plans/${planId}/run`, (raw) => {
+      await apiStream(path, (raw) => {
         if (runIdRef.current !== runId) return;
         setEvents((previous) => [...previous, raw as unknown as PipelineEvent]);
       });
@@ -35,6 +40,14 @@ export function usePipelineRun() {
     }
   }, []);
 
+  const generate = useCallback((planId: string) => stream(`/plans/${planId}/run`, true), [stream]);
+  const execute = useCallback((planId: string) => stream(`/plans/${planId}/execute`, false), [stream]);
+
+  /** Adds an event for an action taken outside the stream (commit anyway, discard). */
+  const pushEvent = useCallback((event: PipelineEvent) => {
+    setEvents((previous) => [...previous, event]);
+  }, []);
+
   const reset = useCallback(() => {
     runIdRef.current += 1;
     setEvents([]);
@@ -42,5 +55,5 @@ export function usePipelineRun() {
     setIsRunning(false);
   }, []);
 
-  return { events, isRunning, error, run, reset };
+  return { events, isRunning, error, generate, execute, pushEvent, reset };
 }

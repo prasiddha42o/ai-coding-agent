@@ -183,10 +183,14 @@ export interface ReviewResponse {
   changes: Change[];
 }
 
-/** One event from the streamed POST /plans/{id}/run pipeline. */
+/**
+ * One event from the streamed pipeline phases: POST /plans/{id}/run
+ * (generate + review, ends in `awaiting_review`) and POST /plans/{id}/execute
+ * (apply + test + commit, may end in `awaiting_decision`).
+ */
 export interface PipelineEvent {
   stage: "code_generation" | "review" | "apply" | "testing" | "commit" | "pipeline";
-  status: "started" | "completed" | "error" | "awaiting_decision";
+  status: "started" | "completed" | "error" | "awaiting_review" | "awaiting_decision";
   message?: string;
   summary?: string;
   changes?: Change[];

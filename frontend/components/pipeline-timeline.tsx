@@ -53,7 +53,7 @@ function StatusIcon({ status }: { status: PipelineEvent["status"] }) {
   if (status === "error") {
     return <CircleAlert className="text-destructive mt-0.5 size-3.5 shrink-0" />;
   }
-  if (status === "awaiting_decision") {
+  if (status === "awaiting_decision" || status === "awaiting_review") {
     return <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-500" />;
   }
   return <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />;

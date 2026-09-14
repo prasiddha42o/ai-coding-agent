@@ -16,6 +16,7 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core.exceptions import AgentExecutionError, ConflictError, ValidationAppError
@@ -71,9 +72,16 @@ def apply_changes(db: Session, plan: Plan) -> list[Change]:
             f"Plan changes can only be applied while executing (is {plan.status.value})"
         )
 
+    # Row lock on the plan: a second concurrent apply (double-clicked
+    # "Apply", two tabs) waits here, then finds nothing left to apply,
+    # instead of writing the same files twice.
+    db.execute(select(Plan.id).where(Plan.id == plan.id).with_for_update())
     changes = change_repository.list_by_plan(db, plan.id)
+    for change in changes:
+        db.refresh(change)
     proposed = [change for change in changes if change.status == ChangeStatus.PROPOSED]
     if not proposed:
+        db.rollback()
         raise ValidationAppError("No proposed changes to apply for this plan")
 
     repo_root = plan.session.repository.workspace_path

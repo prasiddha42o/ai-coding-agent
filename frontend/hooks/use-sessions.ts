@@ -27,3 +27,15 @@ export function useRejectPlan() {
     mutationFn: (planId: string) => sessionsService.rejectPlan(planId),
   });
 }
+
+export function useCommitPlan() {
+  return useMutation({
+    mutationFn: (planId: string) => sessionsService.commitPlan(planId),
+  });
+}
+
+export function useDiscardPlan() {
+  return useMutation({
+    mutationFn: (planId: string) => sessionsService.discardPlan(planId),
+  });
+}

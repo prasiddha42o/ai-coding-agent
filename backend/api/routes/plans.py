@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.agents.code_generation_agent import generate_changes
 from backend.agents.git_session_agent import create_commit
-from backend.agents.orchestrator import run_pipeline
+from backend.agents.orchestrator import run_execution, run_generation
 from backend.agents.review_agent import review_changes
 from backend.auth.dependencies import get_current_user
 from backend.database.session import get_db
@@ -116,20 +116,30 @@ def commit_plan_changes(
     return create_commit(db, plan)
 
 
+# The two pipeline phases stream `data: {...}` events (read with fetch +
+# ReadableStream on the client, not EventSource — EventSource can't send the
+# Authorization header this API requires). Only the ownership check uses the
+# request-scoped `db`; each generator opens and owns its own session for its
+# much longer lifetime — see orchestrator._with_own_session for why.
+
+
 @router.post("/{plan_id}/run")
-def run_plan_pipeline(
+def run_plan_generation(
     plan_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Streams generate -> review -> apply -> test -> commit as newline-delimited
-    `data: {...}` events (fetch + ReadableStream on the client, not
-    EventSource — EventSource can't send the Authorization header this API
-    requires).
-
-    Only this request's ownership check uses the request-scoped `db`
-    session — the generator itself opens and owns a separate session for
-    its full (much longer) lifetime; see orchestrator.run_pipeline for why.
-    """
+    """Phase 1: generate and review changes, then stop for the user."""
     plan_service.get_owned_plan(db, plan_id, current_user.id)
-    return StreamingResponse(run_pipeline(plan_id), media_type="text/event-stream")
+    return StreamingResponse(run_generation(plan_id), media_type="text/event-stream")
+
+
+@router.post("/{plan_id}/execute")
+def run_plan_execution(
+    plan_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Phase 2: apply the reviewed changes, run tests, and commit."""
+    plan_service.get_owned_plan(db, plan_id, current_user.id)
+    return StreamingResponse(run_execution(plan_id), media_type="text/event-stream")

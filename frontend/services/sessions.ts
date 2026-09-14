@@ -21,12 +21,26 @@ export function listPlans(sessionId: string): Promise<Plan[]> {
   return apiFetch<Plan[]>(`/sessions/${sessionId}/plans`);
 }
 
+export function getPlan(planId: string): Promise<Plan> {
+  return apiFetch<Plan>(`/plans/${planId}`);
+}
+
 export function approvePlan(planId: string): Promise<Plan> {
   return apiFetch<Plan>(`/plans/${planId}/approve`, { method: "POST" });
 }
 
 export function rejectPlan(planId: string): Promise<Plan> {
   return apiFetch<Plan>(`/plans/${planId}/reject`, { method: "POST" });
+}
+
+/** Commits a plan's applied changes even though its tests didn't pass. */
+export function commitPlan(planId: string): Promise<Commit> {
+  return apiFetch<Commit>(`/plans/${planId}/commit`, { method: "POST" });
+}
+
+/** Restores every file the plan applied and closes it as rejected. */
+export function discardPlan(planId: string): Promise<Plan> {
+  return apiFetch<Plan>(`/plans/${planId}/discard`, { method: "POST" });
 }
 
 export function listPlanChanges(planId: string): Promise<Change[]> {
