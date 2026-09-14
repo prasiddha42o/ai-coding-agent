@@ -8,6 +8,24 @@ from backend.core.exceptions import ValidationAppError
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 
 
+def resolve_agent_path(repo_root: Path, file_path: str) -> Path | None:
+    """Where an agent-proposed repo-relative path lands on disk, or None if
+    an agent must never write there: outside the repository (via `..`, an
+    absolute path, or a symlink), or inside `.git/` — a write to
+    `.git/hooks/pre-commit` or `.git/config` runs arbitrary commands on this
+    host at the next commit. Checked on the *resolved* path, so a symlink
+    pointing into .git is caught too. Case-insensitive, for macOS/Windows
+    filesystems where `.GIT` is the same directory.
+    """
+    root = repo_root.resolve()
+    target = (root / file_path).resolve()
+    if target == root or not target.is_relative_to(root):
+        return None
+    if any(part.lower() == ".git" for part in target.relative_to(root).parts):
+        return None
+    return target
+
+
 def slugify(value: str) -> str:
     value = value.strip().rstrip("/")
     value = value.rsplit("/", 1)[-1]

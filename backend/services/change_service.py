@@ -24,15 +24,15 @@ from backend.models.enums import ChangeStatus, ChangeType, PlanStatus
 from backend.models.plan import Plan
 from backend.repositories import change_repository
 from backend.services import plan_service
+from backend.utils.fs import resolve_agent_path
 
 logger = logging.getLogger(__name__)
 
 
 def _resolve_safe_path(repo_root: Path, file_path: str) -> Path:
-    repo_root = repo_root.resolve()
-    target = (repo_root / file_path).resolve()
-    if not target.is_relative_to(repo_root):
-        raise ValidationAppError(f"Refusing to apply change outside the repository: {file_path}")
+    target = resolve_agent_path(repo_root, file_path)
+    if target is None:
+        raise ValidationAppError(f"Refusing to write outside the repository or into .git: {file_path}")
     return target
 
 

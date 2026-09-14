@@ -28,6 +28,7 @@ from backend.prompts.code_generation import (
 from backend.services import plan_service
 from backend.services.context_builder import build_repository_summary
 from backend.services.llm_client import get_llm_client
+from backend.utils.fs import resolve_agent_path
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ def _read_files_for_prompt(repo_root: Path, file_paths: list[str]) -> dict[str, 
     for file_path in file_paths:
         if budget <= 0:
             break
-        target = _resolve_safe_path(repo_root, file_path)
+        target = resolve_agent_path(repo_root, file_path)
         if target is None or not target.is_file():
             continue
         try:
@@ -53,14 +54,6 @@ def _read_files_for_prompt(repo_root: Path, file_paths: list[str]) -> dict[str, 
         contents[file_path] = text
         budget -= len(text)
     return contents
-
-
-def _resolve_safe_path(repo_root: Path, file_path: str) -> Path | None:
-    repo_root = repo_root.resolve()
-    target = (repo_root / file_path).resolve()
-    if not target.is_relative_to(repo_root):
-        return None
-    return target
 
 
 def generate_changes(db: Session, plan: Plan) -> list[Change]:
@@ -135,7 +128,7 @@ def _generate(db: Session, plan: Plan) -> list[Change]:
 
     changes: list[Change] = []
     for file_path, raw_change in raw_by_path.items():
-        target = _resolve_safe_path(repo_root, file_path)
+        target = resolve_agent_path(repo_root, file_path)
         if target is None:
             logger.warning("Skipping unsafe path from code generation: %s", file_path)
             continue

@@ -104,7 +104,9 @@ def import_from_github(
         clone_kwargs = {"depth": 1}
         if branch:
             clone_kwargs["branch"] = branch
-        git.Repo.clone_from(source_url, str(repository.workspace_path), **clone_kwargs)
+        cloned = git.Repo.clone_from(source_url, str(repository.workspace_path), **clone_kwargs)
+        if not cloned.head.is_detached:
+            repository.default_branch = cloned.active_branch.name
     except Exception as exc:  # noqa: BLE001 — surfaced as repository.error_message, not a 500
         logger.exception("GitHub clone failed for %s", source_url)
         repository.status = RepositoryStatus.ERROR
