@@ -1,4 +1,5 @@
 """FastAPI application entrypoint."""
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -9,13 +10,25 @@ from backend.api.routes import auth, files, knowledge_graph, plans, repositories
 from backend.core.config import get_settings
 from backend.core.exceptions import AppError
 from backend.core.logging import configure_logging
+from backend.database.session import SessionLocal
+from backend.services.repository_service import fail_interrupted_imports
 
 settings = get_settings()
 configure_logging("DEBUG" if settings.debug else "INFO")
 
 
+logger = logging.getLogger(__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        with SessionLocal() as db:
+            interrupted = fail_interrupted_imports(db)
+        if interrupted:
+            logger.warning("Marked %d interrupted repository import(s) as failed", interrupted)
+    except Exception:  # noqa: BLE001 — a DB hiccup here shouldn't stop the API from booting
+        logger.exception("Could not check for interrupted repository imports")
     yield
 
 

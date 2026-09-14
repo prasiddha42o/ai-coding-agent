@@ -1,5 +1,7 @@
 """Filesystem helpers, including zip-slip / zip-bomb safe extraction."""
 import re
+import shutil
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -80,11 +82,18 @@ def flatten_single_root(dest_dir: Path) -> None:
     `<repo>-<branch>/` directory; without this the imported project's root
     would sit one level too deep.
     """
+    # macOS Finder's "Compress" adds a __MACOSX/ resource-fork folder next to
+    # the real root, which would otherwise defeat the single-root check.
+    shutil.rmtree(dest_dir / "__MACOSX", ignore_errors=True)
+    (dest_dir / ".DS_Store").unlink(missing_ok=True)
+
     entries = list(dest_dir.iterdir())
     if len(entries) != 1 or not entries[0].is_dir():
         return
 
-    nested = entries[0]
+    # Move the wrapper aside first: it may contain a child with its own name
+    # (project/project/...), which would collide with it mid-move.
+    nested = entries[0].rename(dest_dir / f".flatten-{uuid.uuid4().hex}")
     for child in nested.iterdir():
         child.rename(dest_dir / child.name)
     nested.rmdir()

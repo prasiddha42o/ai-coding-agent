@@ -8,6 +8,7 @@ repo's own deps aren't already available in this environment, the run comes
 back as an ERROR result with a clear explanation, not a silent false negative.
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -18,6 +19,15 @@ from pathlib import Path
 
 from backend.core.config import get_settings
 from backend.models.enums import TestRunner, TestStatus
+
+
+# Stored in TestRun.output and sent to the browser; a runaway suite can print
+# megabytes. The end of the output (summary, last failures) matters most.
+_MAX_OUTPUT_CHARS = 200_000
+
+# pytest's closing summary, e.g. "== 2 failed, 5 passed, 1 skipped in 0.31s ==".
+_PYTEST_SUMMARY_RE = re.compile(r"\b\d+ (?:passed|failed|errors?|skipped)\b.* in [\d.]+s")
+_PYTEST_COUNT_RE = re.compile(r"(\d+) (passed|failed|errors?|skipped)\b")
 
 
 @dataclass
@@ -80,8 +90,23 @@ def run_tests(repo_root: Path, runner: TestRunner) -> TestRunResult:
     )
 
 
+def _as_text(stream: str | bytes | None) -> str:
+    # TimeoutExpired carries *bytes* even when run(text=True) was used.
+    if isinstance(stream, bytes):
+        return stream.decode("utf-8", errors="replace")
+    return stream or ""
+
+
+def _truncate(output: str) -> str:
+    if len(output) <= _MAX_OUTPUT_CHARS:
+        return output
+    return "[output truncated — showing the end]\n" + output[-_MAX_OUTPUT_CHARS:]
+
+
 def _execute(command: list[str], cwd: Path) -> tuple[int, str, int]:
     settings = get_settings()
+    # Keep test runs from littering the workspace with bytecode caches.
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     started = time.monotonic()
     try:
         result = subprocess.run(
@@ -89,28 +114,41 @@ def _execute(command: list[str], cwd: Path) -> tuple[int, str, int]:
             cwd=cwd,
             capture_output=True,
             text=True,
+            errors="replace",
+            env=env,
             timeout=settings.command_timeout_seconds,
         )
-        output = result.stdout + result.stderr
-        returncode = result.returncode
     except FileNotFoundError:
         return 127, f"Command not found: {command[0]}", 0
     except subprocess.TimeoutExpired as exc:
-        output = (exc.stdout or "") + (exc.stderr or "") + "\n[test run timed out]"
-        return 124, output, int((time.monotonic() - started) * 1000)
-    return returncode, output, int((time.monotonic() - started) * 1000)
+        output = (
+            _as_text(exc.stdout)
+            + _as_text(exc.stderr)
+            + f"\n[test run timed out after {settings.command_timeout_seconds}s]"
+        )
+        return 124, _truncate(output), int((time.monotonic() - started) * 1000)
+    output = _truncate(result.stdout + result.stderr)
+    return result.returncode, output, int((time.monotonic() - started) * 1000)
 
 
-def _count(output: str, label: str) -> int:
-    match = re.search(rf"(\d+) {label}", output)
-    return int(match.group(1)) if match else 0
+def _pytest_counts(output: str) -> dict[str, int]:
+    """Counts from pytest's final summary line only. Searching the whole
+    output (as before) matched the first "<n> error" anywhere — a logged
+    "404 error" from the code under test turned a green run red."""
+    summary = next(
+        (line for line in reversed(output.splitlines()) if _PYTEST_SUMMARY_RE.search(line)), ""
+    )
+    counts = {"passed": 0, "failed": 0, "error": 0, "skipped": 0}
+    for number, label in _PYTEST_COUNT_RE.findall(summary):
+        counts["error" if label.startswith("error") else label] += int(number)
+    return counts
 
 
 def _run_pytest(repo_root: Path) -> TestRunResult:
     if shutil.which("pytest"):
-        command = ["pytest", "-q", "--tb=short"]
+        command = ["pytest", "-q", "--tb=short", "-p", "no:cacheprovider"]
     elif shutil.which("python3"):
-        command = ["python3", "-m", "pytest", "-q", "--tb=short"]
+        command = ["python3", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider"]
     else:
         return TestRunResult(
             runner=TestRunner.PYTEST,
@@ -120,10 +158,14 @@ def _run_pytest(repo_root: Path) -> TestRunResult:
         )
 
     returncode, output, duration_ms = _execute(command, repo_root)
-    passed, failed = _count(output, "passed"), _count(output, "failed")
-    skipped, errors = _count(output, "skipped"), _count(output, "error")
+    counts = _pytest_counts(output)
+    passed, failed, skipped, errors = (
+        counts["passed"], counts["failed"], counts["skipped"], counts["error"]
+    )
 
-    if returncode == 5:  # pytest: no tests collected
+    if returncode == 124:
+        status = TestStatus.ERROR
+    elif returncode == 5:  # pytest: no tests collected
         status = TestStatus.ERROR
     elif failed > 0 or errors > 0:
         status = TestStatus.FAILED
@@ -160,7 +202,9 @@ def _run_jest(repo_root: Path) -> TestRunResult:
     with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
         report_path = Path(tmp.name)
 
-    command = ["npx", "--yes", "jest", "--json", f"--outputFile={report_path}"]
+    # --no-install: run the project's own Jest, never fetch whatever version
+    # npm resolves today (unpinned code from the registry, run on this host).
+    command = ["npx", "--no-install", "jest", "--json", f"--outputFile={report_path}"]
     returncode, output, duration_ms = _execute(command, repo_root)
 
     try:
