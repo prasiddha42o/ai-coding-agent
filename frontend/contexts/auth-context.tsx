@@ -3,7 +3,14 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as authService from "@/services/auth";
-import { clearTokens, getAccessToken, getRefreshToken, setTokens } from "@/lib/token-storage";
+import {
+  ACCESS_TOKEN_KEY,
+  clearTokens,
+  getAccessToken,
+  getRefreshToken,
+  setTokens,
+  TOKENS_CLEARED_EVENT,
+} from "@/lib/token-storage";
 import type { User } from "@/types/api";
 
 interface AuthContextValue {
@@ -43,6 +50,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loadUser();
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  // Tokens can disappear without going through logout(): the API client
+  // clears them when a refresh fails (session expired / revoked), and
+  // another tab clears them when it signs out. Either way this tab is no
+  // longer signed in — drop the user so the dashboard redirects to /login
+  // instead of showing a page whose every request now fails.
+  useEffect(() => {
+    function handleCleared() {
+      setUser(null);
+    }
+    function handleStorage(event: StorageEvent) {
+      if (event.key === ACCESS_TOKEN_KEY && event.newValue === null) setUser(null);
+      if (event.key === null) setUser(null); // localStorage.clear() elsewhere
+    }
+    window.addEventListener(TOKENS_CLEARED_EVENT, handleCleared);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(TOKENS_CLEARED_EVENT, handleCleared);
+      window.removeEventListener("storage", handleStorage);
     };
   }, []);
 

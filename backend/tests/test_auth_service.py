@@ -74,3 +74,16 @@ def test_revoke_refresh_token_blocks_further_rotation(db_session, test_user):
 
     with pytest.raises(UnauthorizedError):
         auth_service.rotate_refresh_token(db_session, tokens.refresh_token)
+
+
+def test_email_is_case_insensitive(db_session):
+    user = auth_service.register_user(
+        db_session, email="  Mixed.Case@Example.com ", password="s3cure-password", full_name=None
+    )
+    assert user.email == "mixed.case@example.com"
+
+    assert auth_service.authenticate_user(db_session, "MIXED.case@example.COM", "s3cure-password").id == user.id
+    with pytest.raises(ConflictError):
+        auth_service.register_user(
+            db_session, email="mixed.CASE@example.com", password="another-password", full_name=None
+        )

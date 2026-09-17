@@ -2,6 +2,8 @@
 import uuid
 from datetime import datetime, timezone
 
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.auth.hashing import hash_password, hash_token, verify_password
@@ -11,19 +13,35 @@ from backend.models.user import RefreshToken, User
 from backend.schemas.auth import Token
 
 
+def _find_by_email(db: Session, email: str) -> User | None:
+    # Case-insensitive: "Ada@Example.com" and "ada@example.com" are one
+    # mailbox. Compared with lower() rather than assuming stored emails are
+    # already lowercase, so accounts created before normalization still match.
+    return db.query(User).filter(func.lower(User.email) == email.strip().lower()).first()
+
+
 def register_user(db: Session, email: str, password: str, full_name: str | None) -> User:
-    existing = db.query(User).filter(User.email == email).first()
-    if existing is not None:
+    if _find_by_email(db, email) is not None:
         raise ConflictError("An account with this email already exists")
 
-    user = User(email=email, hashed_password=hash_password(password), full_name=full_name)
+    user = User(
+        email=email.strip().lower(),
+        hashed_password=hash_password(password),
+        full_name=(full_name or "").strip() or None,
+    )
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        # Two simultaneous signups for the same email both passed the check
+        # above; the unique index stops the second — report it as a 409.
+        db.rollback()
+        raise ConflictError("An account with this email already exists") from exc
     return user
 
 
 def authenticate_user(db: Session, email: str, password: str) -> User:
-    user = db.query(User).filter(User.email == email).first()
+    user = _find_by_email(db, email)
     if user is None or not verify_password(password, user.hashed_password):
         raise UnauthorizedError("Incorrect email or password")
     if not user.is_active:

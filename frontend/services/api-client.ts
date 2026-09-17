@@ -124,6 +124,8 @@ export async function apiStream(
     const refreshed = await refreshAccessToken();
     if (refreshed) {
       response = await fetch(`${API_BASE_URL}${path}`, buildRequestInit({ method: "POST", ...options }));
+    } else {
+      clearTokens();
     }
   }
 

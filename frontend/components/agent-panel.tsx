@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { usePipelineRun } from "@/hooks/use-pipeline-run";
+import { useRepository } from "@/hooks/use-repositories";
 import {
   useApprovePlan,
   useCommitPlan,
@@ -51,6 +52,8 @@ export function AgentPanel({ repositoryId }: { repositoryId: string }) {
   const discardPlan = useDiscardPlan();
   const pipeline = usePipelineRun();
   const queryClient = useQueryClient();
+  const { data: repository } = useRepository(repositoryId);
+  const isRepositoryReady = repository?.status === "ready";
 
   const changes = latestChanges(pipeline.events);
   const isSubmittingPrompt = createSession.isPending || createPlan.isPending;
@@ -60,7 +63,8 @@ export function AgentPanel({ repositoryId }: { repositoryId: string }) {
   // prompt — otherwise its applied-but-uncommitted files would mix into the
   // next plan's diff.
   const isPlanOpen = plan?.status === "approved" || plan?.status === "executing";
-  const inputDisabled = isSubmittingPrompt || isPlanPending || isPlanOpen || pipeline.isRunning;
+  const inputDisabled =
+    !isRepositoryReady || isSubmittingPrompt || isPlanPending || isPlanOpen || pipeline.isRunning;
 
   const isIdle = !pipeline.isRunning && !isDeciding;
   const canGenerate = plan?.status === "approved" && pipeline.events.length === 0 && isIdle;
@@ -299,7 +303,11 @@ export function AgentPanel({ repositoryId }: { repositoryId: string }) {
       <form onSubmit={handleSubmitPrompt} className="border-border/60 flex flex-col gap-2 border-t p-3">
         <Textarea
           placeholder={
-            isPlanPending
+            !isRepositoryReady
+              ? repository?.status === "error"
+                ? "This repository failed to import — refresh or re-import it"
+                : "Waiting for the repository to finish importing…"
+              : isPlanPending
               ? "Approve or reject the plan above first"
               : isPlanOpen
                 ? "Finish or discard the current plan first"

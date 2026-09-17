@@ -22,18 +22,58 @@ const MONACO_LANGUAGE: Record<string, string> = {
   Scala: "scala",
 };
 
+// The backend only labels source-code languages; config/markup files get
+// their highlighting from the extension instead.
+const MONACO_LANGUAGE_BY_EXTENSION: Record<string, string> = {
+  json: "json",
+  md: "markdown",
+  mdx: "markdown",
+  yml: "yaml",
+  yaml: "yaml",
+  css: "css",
+  scss: "scss",
+  html: "html",
+  xml: "xml",
+  svg: "xml",
+  sh: "shell",
+  bash: "shell",
+  sql: "sql",
+  toml: "ini",
+  ini: "ini",
+  cfg: "ini",
+};
+
+function monacoLanguage(path: string, language: string | null): string | undefined {
+  if (language && MONACO_LANGUAGE[language]) return MONACO_LANGUAGE[language];
+  const name = path.split("/").pop() ?? "";
+  if (name === "Dockerfile") return "dockerfile";
+  const extension = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  return MONACO_LANGUAGE_BY_EXTENSION[extension];
+}
+
 interface CodeEditorProps {
   path: string | null;
   content: string | null;
   language: string | null;
   isLoading: boolean;
+  /** Why the file can't be shown (binary, too large, deleted, ...). */
+  error: string | null;
 }
 
-export function CodeEditor({ path, content, language, isLoading }: CodeEditorProps) {
+export function CodeEditor({ path, content, language, isLoading, error }: CodeEditorProps) {
   if (!path) {
     return (
       <div className="text-muted-foreground flex flex-1 items-center justify-center text-sm">
         Select a file to preview it
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-sm">
+        <span className="text-foreground font-mono text-xs">{path}</span>
+        <span>{error}</span>
       </div>
     );
   }
@@ -53,7 +93,7 @@ export function CodeEditor({ path, content, language, isLoading }: CodeEditorPro
     <Editor
       key={path}
       height="100%"
-      language={language ? MONACO_LANGUAGE[language] : undefined}
+      language={monacoLanguage(path, language)}
       value={content}
       theme="vs-dark"
       options={{
