@@ -26,6 +26,11 @@
  └─────────────────┘                                           │
       │                                                        │
       ▼                                                        │
+ ┌─────────────────┐  second gate: the user reads the actual   │
+ │ user reviews diff│  diffs + review notes, then applies or    │
+ └─────────────────┘  discards                                 │
+      │                                                        │
+      ▼                                                        │
  ┌─────────────────┐  THE moment the filesystem changes.       │
  │  Apply           │  re-validates path safety independently   │
  └─────────────────┘  of Code Generation's own check            │
@@ -36,7 +41,8 @@
  └─────────────────┘                                           │
       │                                                        │
       ├─ tests failed ──► stop. Applied changes stay on disk,  │
-      │                   uncommitted. User decides what's next.│
+      │                   uncommitted: commit anyway, or discard│
+      │                   (restores every file it changed).     │
       ▼                                                        │
  ┌─────────────────────┐  drafts a Conventional Commit message  │
  │ Git & Session Agent  │  + PR summary, then `git commit`s.     │
@@ -46,11 +52,37 @@
 ```
 
 Each stage is its own REST endpoint (`POST /plans/{id}/generate`,
-`/review`, `/apply`, `POST /sessions/{id}/tests`, `POST /plans/{id}/commit`)
-as well as being chainable end-to-end via `POST /plans/{id}/run`, which
-streams progress as newline-delimited JSON events. A user who wants to
-inspect and intervene between steps can; a user who just wants to watch it
-run can.
+`/review`, `/apply`, `POST /sessions/{id}/tests`, `POST /plans/{id}/commit`),
+and the frontend drives them as two streamed phases (`data: {...}` events)
+with the second approval gate between them:
+
+- `POST /plans/{id}/run` — generate + review, ending in `awaiting_review`.
+- `POST /plans/{id}/execute` — apply + test + commit, ending in `completed`
+  or, if tests fail, `awaiting_decision`.
+- `POST /plans/{id}/discard` — restores every file the plan applied and
+  closes it; refuses (changing nothing) if one of those files was edited
+  after the plan applied it.
+
+Plan status changes are conditional UPDATEs (`services/plan_service.py`),
+so a double-clicked button or a second tab gets a 409 instead of running a
+stage twice. A failed stage never leaves a plan stuck: generation and apply
+failures mark it FAILED (apply first restores anything it wrote); test and
+commit failures leave it EXECUTING for the user to commit or discard.
+
+## Safety boundaries
+
+- **Agent writes** go through one check (`utils/fs.resolve_agent_path`):
+  never outside the repository, and never inside `.git/` — a write to
+  `.git/hooks/*` or `.git/config` would run commands on the host at the next
+  commit. Checked on the resolved path, so symlinks can't route around it.
+- **Commits** stage exactly the plan's files (`git_session_agent.commit_files`),
+  not `git add -A`, so test-run leftovers and other plans' files stay out.
+- **Model output** is normalized before it's stored (`agents/llm_output.py`),
+  and a response cut off at `max_tokens` is an error, not partial data.
+- **Known limitation — tests run unsandboxed.** The Testing Agent runs the
+  imported repository's own test suite (and therefore its code) directly on
+  the backend host. Only import repositories you trust, or run the backend
+  in a disposable container (Option A in `setup.md`).
 
 ## Two approval gates, not one
 
@@ -73,7 +105,7 @@ transparency guarantee.
 - **LangGraph → a plain Python generator.** The PRD suggests LangGraph for
   agent orchestration. The actual control flow here — five sequential
   steps, each either succeeding or stopping the pipeline — doesn't need a
-  graph library; `agents/orchestrator.py` is a ~100-line generator function.
+  graph library; `agents/orchestrator.py` is two short generator functions.
   Swapping in LangGraph later, if the pipeline grows branches or retries
   that justify it, wouldn't touch any other agent.
 - **A separate "Repository Analysis Agent" → deterministic tools.** The
@@ -94,9 +126,10 @@ transparency guarantee.
 - **A mock LLM provider.** `services/llm_client.py` implements the same
   `LLMClient` interface for a real Anthropic client and for a deterministic
   `MockClient` that returns schema-shaped empty data. `LLM_PROVIDER=mock`
-  runs the entire pipeline — routes, DB writes, streaming, the frontend —
-  without an API key, which is what most of this project's own development
-  and testing ran against.
+  (or no `ANTHROPIC_API_KEY`) exercises auth, import, indexing, planning,
+  approval and streaming without an API key. Because the mock proposes no
+  file changes, code generation then stops with "the model proposed no file
+  changes" — apply/test/commit need a real model.
 
 ## The knowledge graph
 

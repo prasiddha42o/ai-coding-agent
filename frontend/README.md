@@ -24,6 +24,6 @@ Compose.
   register pages, `(dashboard)` for everything behind the client-side auth
   guard in `app/(dashboard)/layout.tsx`.
 - **Streaming**: `services/api-client.ts`'s `apiStream` consumes the
-  backend's `POST /plans/{id}/run` event stream via `fetch` +
+  backend's `POST /plans/{id}/run` and `/execute` event streams via `fetch` +
   `ReadableStream`, not `EventSource` — `EventSource` can only send GET
   requests and can't set the `Authorization` header this API requires.

@@ -50,12 +50,11 @@ FastAPI backend, and the Next.js frontend.
 - Frontend: http://localhost:3000
 - Backend: http://localhost:8000 (docs at `/docs`)
 
-By default the backend runs with `LLM_PROVIDER=mock`, so the full pipeline
-(plan → generate → review → apply → test → commit) runs end-to-end without
-any API key — the Planning/Code Generation/Review/Git agents just return
-empty/placeholder structured output instead of real model completions. To
-use real Claude completions, set `LLM_PROVIDER=anthropic` and
-`ANTHROPIC_API_KEY` in `backend/.env` instead.
+The backend uses Claude when `LLM_PROVIDER=anthropic` (the default) and
+`ANTHROPIC_API_KEY` is set in `backend/.env`. Without a key — or with
+`LLM_PROVIDER=mock` — it falls back to an offline mock: everything up to
+plan approval works, but the mock proposes no file changes, so code
+generation stops there. Apply, test and commit need a real model.
 
 Stop everything with `docker compose stop`.
 
@@ -102,11 +101,16 @@ cp .env.local.example .env.local   # NEXT_PUBLIC_API_BASE_URL
 npm run dev
 ```
 
-Visit http://localhost:3000 (the frontend's own dev server defaults to
-port 3000; several examples above used 3100/3100 purely to run alongside a
-Dockerized instance on the same machine during development).
+Visit http://localhost:3000.
 
 ## Common gotchas
+
+- **Which `.env` is used?** Always `backend/.env`, whatever directory you
+  start uvicorn, pytest or Alembic from — `core/config.py` locates it
+  relative to itself. Real environment variables override it.
+- **The Testing Agent runs the imported repository's tests on the backend
+  host, unsandboxed.** Only import repositories you trust when running
+  directly (Option B); Docker Compose (Option A) keeps it in a container.
 
 - **`ModuleNotFoundError: No module named 'backend'`** running Alembic or
   pytest directly: you're running from the wrong directory, or without the

@@ -9,17 +9,18 @@
   dependency-file detection.
 - **Knowledge graph**: per-file nodes with tree-sitter-extracted symbols,
   heuristically-resolved import edges, rebuildable on demand.
-- **Full agent pipeline**: Planning → Code Generation → Review → Apply →
-  Testing → Git & Session, each independently callable and chainable via a
-  streamed end-to-end run.
+- **Full agent pipeline**: Planning → Code Generation → Review → (user
+  reviews the diffs) → Apply → Testing → Git & Session, each independently
+  callable and streamed as two phases, with discard (restore files) at
+  every decision point.
 - **Testing Agent**: real pytest and Jest execution with pass/fail counts
   and stack traces (verified against real fixture projects, not mocked).
 - **Git integration**: real commits with Conventional Commit messages and
   PR-style summaries; ZIP-imported repos get a real git history from
   import time onward.
 - **Frontend**: dashboard, Monaco-based workspace with a live file tree,
-  a chat-style agent panel with plan approval and a live pipeline
-  timeline, a diff viewer, and full session history (past plans, changes,
+  a chat-style agent panel with plan approval, diff review before apply,
+  and a live pipeline timeline, and full session history (past plans, changes,
   test runs, commits).
 - **Docker Compose** for the full stack; **GitHub Actions CI** running the
   backend test suite against a real Postgres service container and the

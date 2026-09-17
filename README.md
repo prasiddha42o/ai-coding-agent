@@ -52,7 +52,7 @@ deviations from a single-prompt agent.
 | Frontend | Next.js (App Router), TypeScript, TailwindCSS, shadcn/ui, Monaco Editor, TanStack Query |
 | Backend | FastAPI, SQLAlchemy 2.0, Alembic, Pydantic v2, JWT auth |
 | Database | PostgreSQL ([Neon](https://neon.tech), serverless) |
-| AI layer | Anthropic Claude (default), pluggable provider interface for OpenAI/Gemini |
+| AI layer | Anthropic Claude, behind a provider-agnostic `LLMClient` interface (plus an offline mock) |
 | Code analysis | Tree-sitter, GitPython, ripgrep |
 | Tooling | Docker, Pytest, ESLint, Ruff, GitHub Actions |
 
@@ -60,12 +60,11 @@ deviations from a single-prompt agent.
 
 ```
 ai-coding-agent/
-├── backend/          FastAPI application, agents, services, models
-├── frontend/          Next.js application
+├── backend/            FastAPI application, agents, services, models, tests
+├── frontend/           Next.js application
 ├── docker/             Dockerfiles & compose config
-├── tests/               cross-stack / e2e tests
-├── docs/                architecture & API documentation
-└── .github/workflows/   CI
+├── docs/               architecture, setup & roadmap
+└── .github/workflows/  CI
 ```
 
 ## Getting started
