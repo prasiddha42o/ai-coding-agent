@@ -1,14 +1,21 @@
+import sys
 from logging.config import fileConfig
+from pathlib import Path
 
 from alembic import context
+
+# Alembic runs from backend/ (where alembic.ini lives), but the app's
+# imports are `backend.*`, which resolve from the repo root — put it on
+# sys.path so this works without PYTHONPATH (as in CI and docs/setup.md).
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sqlalchemy import engine_from_config, pool
 
-from backend.core.config import get_settings
-from backend.database.session import Base
+from backend.core.config import get_settings  # noqa: E402
+from backend.database.session import Base  # noqa: E402
 
 # Importing backend.models registers every ORM model on Base.metadata so
 # autogenerate can see them.
-import backend.models  # noqa: F401
+import backend.models  # noqa: E402, F401
 
 config = context.config
 if config.config_file_name is not None:
