@@ -90,7 +90,8 @@ def _draft_message(plan: Plan, applied: list[Change]) -> tuple[str, str]:
             prompt=prompt,
             schema=COMMIT_SCHEMA,
             schema_name="commit_message",
-            max_tokens=1024,
+            max_tokens=8_000,
+            effort="low",  # a commit message, not a judgment call
         )
     except Exception:  # noqa: BLE001
         logger.exception("Git & Session agent could not draft a commit message for plan %s", plan.id)

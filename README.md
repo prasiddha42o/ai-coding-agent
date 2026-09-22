@@ -52,7 +52,7 @@ deviations from a single-prompt agent.
 | Frontend | Next.js (App Router), TypeScript, TailwindCSS, shadcn/ui, Monaco Editor, TanStack Query |
 | Backend | FastAPI, SQLAlchemy 2.0, Alembic, Pydantic v2, JWT auth |
 | Database | PostgreSQL ([Neon](https://neon.tech), serverless) |
-| AI layer | Anthropic Claude, behind a provider-agnostic `LLMClient` interface (plus an offline mock) |
+| AI layer | Anthropic Claude or a free local model via Ollama, behind a provider-agnostic `LLMClient` interface (plus an offline mock) |
 | Code analysis | Tree-sitter, GitPython, ripgrep |
 | Tooling | Docker, Pytest, ESLint, Ruff, GitHub Actions |
 

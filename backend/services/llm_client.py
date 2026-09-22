@@ -6,10 +6,13 @@ to a deterministic mock when no API key is configured) without touching
 agent logic.
 """
 import abc
+import copy
+import json
 import logging
-from typing import Any
+from typing import Any, Literal
 
 import anthropic
+import httpx
 
 from backend.core.config import get_settings
 from backend.core.exceptions import AgentExecutionError
@@ -21,10 +24,17 @@ logger = logging.getLogger(__name__)
 # reaches us. A second retry layer on top would just multiply the wait.
 _MAX_RETRIES = 3
 
+# On a safety-classifier decline, the API re-runs the request on a fallback
+# model inside the same call ("default" picks it by refusal category), so a
+# false positive on ordinary code doesn't fail the whole pipeline stage.
+_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+
 
 class LLMClient(abc.ABC):
     @abc.abstractmethod
-    def complete(self, system: str, prompt: str, max_tokens: int = 4096) -> str:
+    def complete(self, system: str, prompt: str, max_tokens: int = 16_000) -> str:
         """Free-form text completion."""
 
     @abc.abstractmethod
@@ -34,14 +44,35 @@ class LLMClient(abc.ABC):
         prompt: str,
         schema: dict[str, Any],
         schema_name: str,
-        max_tokens: int = 4096,
+        max_tokens: int = 16_000,
+        effort: Effort = "high",
     ) -> dict[str, Any]:
         """Completion constrained to the given JSON schema.
 
-        Implemented via forced tool-use rather than "please respond with
-        JSON" prompting — Claude's tool-calling is schema-validated by the
-        API itself, which is far more reliable than parsing free-form text.
+        Implemented with structured outputs (`output_config.format`): the
+        API constrains generation to the schema itself, which is far more
+        reliable than "please respond with JSON" prompting. `max_tokens`
+        covers the model's thinking as well as its answer.
         """
+
+
+def strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Structured outputs require `additionalProperties: false` on every
+    object; the agents' schemas leave it implicit. Returns a copy."""
+    schema = copy.deepcopy(schema)
+
+    def visit(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "object":
+                node["additionalProperties"] = False
+            for value in node.values():
+                visit(value)
+        elif isinstance(node, list):
+            for item in node:
+                visit(item)
+
+    visit(schema)
+    return schema
 
 
 class AnthropicClient(LLMClient):
@@ -49,9 +80,19 @@ class AnthropicClient(LLMClient):
         self._client = anthropic.Anthropic(api_key=api_key, max_retries=_MAX_RETRIES)
         self._model = model
 
-    def _create(self, **kwargs: Any) -> anthropic.types.Message:
+    def _create(self, **kwargs: Any) -> Any:
+        # Streamed (and collected with get_final_message) rather than a plain
+        # create(): code generation needs a large max_tokens for full-file
+        # rewrites plus thinking, and the SDK refuses long non-streaming
+        # requests to avoid HTTP timeouts.
         try:
-            response = self._client.messages.create(**kwargs)
+            with self._client.beta.messages.stream(
+                model=self._model,
+                betas=[_FALLBACK_BETA],
+                fallbacks="default",
+                **kwargs,
+            ) as stream:
+                response = stream.get_final_message()
         except anthropic.RateLimitError as exc:
             raise AgentExecutionError("LLM rate limit exceeded — try again shortly") from exc
         except anthropic.APIStatusError as exc:
@@ -59,9 +100,9 @@ class AnthropicClient(LLMClient):
         except anthropic.APIConnectionError as exc:
             raise AgentExecutionError("Could not reach the LLM provider") from exc
 
-        # A response cut off at max_tokens still parses — as a partial tool
-        # input. For code generation that means truncated file contents that
-        # would overwrite the real file, so it must be an error, not data.
+        # A response cut off at max_tokens is incomplete — for code
+        # generation, truncated file contents that would overwrite the real
+        # file — so it must be an error, not data.
         if response.stop_reason == "max_tokens":
             raise AgentExecutionError(
                 f"LLM output was truncated at max_tokens={kwargs.get('max_tokens')}; "
@@ -71,14 +112,17 @@ class AnthropicClient(LLMClient):
             raise AgentExecutionError("The model declined this request")
         return response
 
-    def complete(self, system: str, prompt: str, max_tokens: int = 4096) -> str:
+    @staticmethod
+    def _text(response: Any) -> str:
+        return "".join(block.text for block in response.content if block.type == "text")
+
+    def complete(self, system: str, prompt: str, max_tokens: int = 16_000) -> str:
         response = self._create(
-            model=self._model,
             max_tokens=max_tokens,
             system=system,
             messages=[{"role": "user", "content": prompt}],
         )
-        return "".join(block.text for block in response.content if block.type == "text")
+        return self._text(response)
 
     def complete_structured(
         self,
@@ -86,25 +130,127 @@ class AnthropicClient(LLMClient):
         prompt: str,
         schema: dict[str, Any],
         schema_name: str,
-        max_tokens: int = 4096,
+        max_tokens: int = 16_000,
+        effort: Effort = "high",
     ) -> dict[str, Any]:
-        tool = {
-            "name": schema_name,
-            "description": f"Submit the result as {schema_name}.",
-            "input_schema": schema,
-        }
         response = self._create(
-            model=self._model,
             max_tokens=max_tokens,
             system=system,
             messages=[{"role": "user", "content": prompt}],
-            tools=[tool],
-            tool_choice={"type": "tool", "name": schema_name},
+            output_config={
+                "effort": effort,
+                "format": {"type": "json_schema", "schema": strict_schema(schema)},
+            },
         )
-        for block in response.content:
-            if block.type == "tool_use" and block.name == schema_name:
-                return block.input
-        raise AgentExecutionError(f"Model did not return a structured {schema_name} response")
+        try:
+            result = json.loads(self._text(response))
+        except json.JSONDecodeError as exc:
+            raise AgentExecutionError(f"Model returned invalid JSON for {schema_name}") from exc
+        if not isinstance(result, dict):
+            raise AgentExecutionError(f"Model did not return a structured {schema_name} object")
+        return result
+
+
+class OllamaClient(LLMClient):
+    """A local model served by Ollama (https://ollama.com): free, no API key,
+    and the code never leaves the machine.
+
+    Uses Ollama's native /api/chat with `format` set to the JSON schema, so
+    generation is constrained to the schema much like structured outputs.
+    The schema is also restated in the prompt, which noticeably helps small
+    models fill it sensibly rather than just validly.
+
+    Expect weaker plans and code than a frontier model, especially on
+    multi-file changes. The rest of the pipeline (review, tests, the user's
+    approval of real diffs) is what keeps that safe.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        num_ctx: int,
+        timeout_seconds: float,
+        transport: httpx.BaseTransport | None = None,
+    ):
+        self._base_url = base_url.rstrip("/")
+        self._model = model
+        self._num_ctx = num_ctx
+        self._http = httpx.Client(
+            base_url=self._base_url, timeout=timeout_seconds, transport=transport
+        )
+
+    def _chat(self, system: str, prompt: str, max_tokens: int, format_: Any = None) -> str:
+        body: dict[str, Any] = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+            "stream": False,
+            "options": {
+                # Ollama's default context (a few thousand tokens) silently
+                # truncates the repository context these prompts carry.
+                "num_ctx": self._num_ctx,
+                "num_predict": max_tokens,
+                "temperature": 0,
+            },
+        }
+        if format_ is not None:
+            body["format"] = format_
+
+        try:
+            response = self._http.post("/api/chat", json=body)
+        except httpx.TimeoutException as exc:
+            raise AgentExecutionError(
+                f"Ollama timed out — the model may be too slow for this request ({self._model})"
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise AgentExecutionError(
+                f"Could not reach Ollama at {self._base_url} — is `ollama serve` running?"
+            ) from exc
+
+        if response.status_code == 404:
+            raise AgentExecutionError(
+                f"Ollama model '{self._model}' is not installed — run `ollama pull {self._model}`"
+            )
+        if response.status_code >= 400:
+            raise AgentExecutionError(
+                f"Ollama request failed ({response.status_code}): {response.text[:300]}"
+            )
+
+        data = response.json()
+        if data.get("done_reason") == "length":
+            raise AgentExecutionError(
+                f"LLM output was truncated at max_tokens={max_tokens}; try a smaller request"
+            )
+        return (data.get("message") or {}).get("content") or ""
+
+    def complete(self, system: str, prompt: str, max_tokens: int = 16_000) -> str:
+        return self._chat(system, prompt, max_tokens)
+
+    def complete_structured(
+        self,
+        system: str,
+        prompt: str,
+        schema: dict[str, Any],
+        schema_name: str,
+        max_tokens: int = 16_000,
+        effort: Effort = "high",  # no equivalent setting in Ollama; ignored
+    ) -> dict[str, Any]:
+        strict = strict_schema(schema)
+        prompt_with_schema = (
+            f"{prompt}\n\nRespond with only a JSON object ({schema_name}) matching "
+            f"this JSON schema:\n{json.dumps(strict)}"
+        )
+        text = self._chat(system, prompt_with_schema, max_tokens, format_=strict)
+        try:
+            result = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise AgentExecutionError(f"Model returned invalid JSON for {schema_name}") from exc
+        if not isinstance(result, dict):
+            raise AgentExecutionError(f"Model did not return a structured {schema_name} object")
+        return result
 
 
 class MockClient(LLMClient):
@@ -115,8 +261,8 @@ class MockClient(LLMClient):
     but empty/placeholder data rather than raising.
     """
 
-    def complete(self, system: str, prompt: str, max_tokens: int = 4096) -> str:
-        return "[mock response — set ANTHROPIC_API_KEY for real completions]"
+    def complete(self, system: str, prompt: str, max_tokens: int = 16_000) -> str:
+        return "[mock response — set ANTHROPIC_API_KEY or LLM_PROVIDER=ollama for real completions]"
 
     def complete_structured(
         self,
@@ -124,7 +270,8 @@ class MockClient(LLMClient):
         prompt: str,
         schema: dict[str, Any],
         schema_name: str,
-        max_tokens: int = 4096,
+        max_tokens: int = 16_000,
+        effort: Effort = "high",
     ) -> dict[str, Any]:
         return _mock_value_for_schema(schema)
 
@@ -158,11 +305,12 @@ def get_llm_client() -> LLMClient:
     settings = get_settings()
     if settings.llm_provider == "anthropic" and settings.anthropic_api_key:
         _client = AnthropicClient(settings.anthropic_api_key, settings.anthropic_model)
-    elif settings.llm_provider == "openai":
-        raise NotImplementedError(
-            "The OpenAI provider is a documented extension point (implement an "
-            "LLMClient subclass in this module) but isn't wired up yet — set "
-            "LLM_PROVIDER=anthropic or LLM_PROVIDER=mock."
+    elif settings.llm_provider == "ollama":
+        _client = OllamaClient(
+            base_url=settings.ollama_base_url,
+            model=settings.ollama_model,
+            num_ctx=settings.ollama_num_ctx,
+            timeout_seconds=settings.ollama_timeout_seconds,
         )
     else:
         if settings.llm_provider == "anthropic":

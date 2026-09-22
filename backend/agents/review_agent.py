@@ -44,7 +44,8 @@ def review_changes(db: Session, plan: Plan) -> str:
             prompt=prompt,
             schema=REVIEW_SCHEMA,
             schema_name="review_result",
-            max_tokens=4096,
+            max_tokens=16_000,
+            effort="high",
         )
     except Exception as exc:  # noqa: BLE001
         logger.exception("Review agent failed for plan %s", plan.id)

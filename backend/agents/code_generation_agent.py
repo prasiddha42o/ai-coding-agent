@@ -107,9 +107,10 @@ def _generate(db: Session, plan: Plan) -> list[Change]:
             prompt=prompt,
             schema=CODE_GENERATION_SCHEMA,
             schema_name="code_changes",
-            # Full-file rewrites are long; 16k stays under the SDK's
-            # non-streaming timeout limit.
-            max_tokens=16000,
+            # Full-file rewrites plus thinking are long; the client streams,
+            # so a large ceiling doesn't risk an HTTP timeout.
+            max_tokens=64_000,
+            effort="high",
         )
     except AgentExecutionError:
         raise

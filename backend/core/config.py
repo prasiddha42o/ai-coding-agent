@@ -61,10 +61,19 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = 14
 
     # LLM provider
-    llm_provider: Literal["anthropic", "openai", "mock"] = "anthropic"
+    llm_provider: Literal["anthropic", "ollama", "mock"] = "anthropic"
     anthropic_api_key: str | None = None
-    anthropic_model: str = "claude-sonnet-4-5"
-    openai_api_key: str | None = None
+    # Must support structured outputs (output_config.format) and effort —
+    # see services/llm_client.py.
+    anthropic_model: str = "claude-opus-5-5"
+
+    # Ollama: a free local model, no API key (see docs/setup.md). From the
+    # backend container, use http://host.docker.internal:11434 instead.
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5-coder:7b"
+    ollama_num_ctx: int = 16_384
+    # Local models on a laptop are slow; a full-file rewrite can take minutes.
+    ollama_timeout_seconds: float = 600
 
     # Repository storage
     workspaces_dir: str = "backend/workspaces"

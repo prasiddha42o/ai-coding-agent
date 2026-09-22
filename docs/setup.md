@@ -54,9 +54,39 @@ The backend uses Claude when `LLM_PROVIDER=anthropic` (the default) and
 `ANTHROPIC_API_KEY` is set in `backend/.env`. Without a key — or with
 `LLM_PROVIDER=mock` — it falls back to an offline mock: everything up to
 plan approval works, but the mock proposes no file changes, so code
-generation stops there. Apply, test and commit need a real model.
+generation stops there. Apply, test and commit need a real model — Claude,
+or a free local one (next section).
 
 Stop everything with `docker compose stop`.
+
+## Free local model: Ollama
+
+No API key or cost: [Ollama](https://ollama.com) serves an open model on
+your own machine, and your code never leaves it.
+
+```bash
+brew install ollama            # or the installer from ollama.com
+ollama serve                   # leave running (the macOS app does this for you)
+ollama pull qwen2.5-coder:7b   # ~5 GB; a coding model that fits in 16 GB RAM
+```
+
+Then in `backend/.env`:
+
+```bash
+LLM_PROVIDER=ollama
+OLLAMA_MODEL=qwen2.5-coder:7b
+# Only when the backend runs in Docker (Option A):
+# OLLAMA_BASE_URL=http://host.docker.internal:11434
+```
+
+Trade-offs: a 7B local model plans and edits noticeably worse than Claude,
+especially across several files, and is slow on a laptop (minutes for a
+full-file rewrite; `OLLAMA_TIMEOUT_SECONDS` defaults to 600). The diff
+review before apply is what makes that safe — read the diffs. With 32 GB+
+RAM, `qwen2.5-coder:14b` or larger is a clear step up. Ollama silently
+drops whatever doesn't fit its context window, so if plans seem to ignore
+parts of your repository, raise `OLLAMA_NUM_CTX` (default 16384) as far as
+your RAM allows.
 
 ## Option B — Run directly
 

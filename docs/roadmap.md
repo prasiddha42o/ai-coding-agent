@@ -44,7 +44,7 @@ future work, not gaps in what's described above:
   architecture visualizer beyond the raw knowledge-graph endpoints, voice
   commands, live multi-user collaboration, a VS Code extension / CLI,
   Kubernetes manifests.
-- A second LLM provider. `services/llm_client.py` is written against a
-  provider-agnostic interface specifically so this is a contained addition
-  (implement one more `LLMClient` subclass) rather than a rewrite — but
-  only Anthropic and the offline mock are implemented today.
+- More hosted LLM providers (OpenAI, Gemini, ...). `services/llm_client.py`
+  is written against a provider-agnostic interface, so each is one more
+  `LLMClient` subclass; today it has Anthropic Claude, a free local model
+  through Ollama, and the offline mock.

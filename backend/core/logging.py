@@ -17,4 +17,5 @@ def configure_logging(level: str = "INFO") -> None:
 
     # Quiet down noisy third-party loggers.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpx2").setLevel(logging.WARNING)  # used by the anthropic SDK
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
