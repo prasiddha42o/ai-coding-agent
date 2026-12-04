@@ -21,11 +21,12 @@ hot reload, breakpoints, etc).
    shape). Neon requires TLS — the connection string needs
    `?sslmode=require`.
 
-`backend/database/session.py` is already tuned for a remote/serverless
-Postgres: `pool_pre_ping` catches connections Neon has already dropped
-server-side before a query tries to use them, and `pool_recycle=300`
-proactively retires pooled connections every 5 minutes rather than
-assuming they stay open indefinitely.
+`backend/database/session.py` is tuned for a remote/serverless Postgres:
+`pool_recycle=300` retires pooled connections every 5 minutes, before
+Neon's idle timeout drops them. It deliberately skips `pool_pre_ping`,
+whose extra round trip on every request is slow against a distant
+region. For the snappiest UI, create the Neon project in the region
+nearest you.
 
 CI is the one place that still uses a disposable local Postgres — see
 `.github/workflows/ci.yml`. That's a deliberate, separate choice: a

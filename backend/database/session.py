@@ -10,11 +10,10 @@ settings = get_settings()
 
 engine = create_engine(
     settings.database_url,
-    # pool_pre_ping: cheap SELECT 1 before reusing a pooled connection —
-    # catches connections a remote Postgres (Neon, etc.) has already
-    # dropped server-side, which a plain idle pool wouldn't notice until
-    # the query that actually needed it failed.
-    pool_pre_ping=True,
+    # No pool_pre_ping: its SELECT 1 costs a full network round trip on
+    # every request, which against a distant Neon region was ~0.4-0.9 s
+    # per click. pool_recycle below retires connections before Neon's
+    # idle timeout drops them instead.
     # Recycle pooled connections every 5 minutes rather than holding them
     # indefinitely — serverless Postgres providers commonly close idle
     # server-side connections well under typical pool lifetimes, and

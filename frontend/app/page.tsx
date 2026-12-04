@@ -26,8 +26,8 @@ export default function Home() {
       <header className="border-border/60 flex items-center justify-between border-b px-6 py-4">
         <span className="text-sm font-semibold tracking-tight">AI Coding Agent</span>
         <nav className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" render={<Link href="/login">Sign in</Link>} />
-          <Button size="sm" render={<Link href="/register">Get started</Link>} />
+          <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/login">Sign in</Link>} />
+          <Button size="sm" nativeButton={false} render={<Link href="/register">Get started</Link>} />
         </nav>
       </header>
 
@@ -42,8 +42,8 @@ export default function Home() {
             without your explicit approval.
           </p>
           <div className="flex gap-3">
-            <Button size="lg" render={<Link href="/register">Import a repository</Link>} />
-            <Button size="lg" variant="outline" render={<Link href="/login">Sign in</Link>} />
+            <Button size="lg" nativeButton={false} render={<Link href="/register">Import a repository</Link>} />
+            <Button size="lg" variant="outline" nativeButton={false} render={<Link href="/login">Sign in</Link>} />
           </div>
         </div>
 
